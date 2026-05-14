@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>UK Horse Backing Tracker</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body { margin:0; background:#111; color:white; font-family:Arial; padding:16px; }
+    h1 { color:#7ee787; }
+    input, button {
+      width:100%; padding:14px; margin:6px 0;
+      border:0; border-radius:12px; font-size:16px;
+    }
+    button { background:#198754; color:white; font-weight:bold; }
+    .card { background:#1f1f1f; padding:16px; border-radius:16px; margin-top:12px; }
+    .hot { color:#7ee787; font-weight:bold; font-size:18px; }
+    .small { color:#aaa; }
+  </style>
+</head>
+<body>
+
+<h1>🐎 UK Heavily Backed Horses</h1>
+
+<input id="apiKey" placeholder="Paste The Odds API key here">
+<button onclick="saveKey()">Save API Key</button>
+
+<p id="status">Waiting...</p>
+<div id="list"></div>
+
+<script>
+let oldPrices = JSON.parse(localStorage.getItem("oldPrices")) || {};
+let apiKey = localStorage.getItem("oddsApiKey") || "";
+
+document.getElementById("apiKey").value = apiKey;
+
+function saveKey() {
+  apiKey = document.getElementById("apiKey").value.trim();
+  localStorage.setItem("oddsApiKey", apiKey);
+  loadOdds();
+}
+
+function isHorseRacing(event) {
+  const text = JSON.stringify(event).toLowerCase();
+  return text.includes("horse") || text.includes("racing") || text.includes("race");
+}
+
+async function loadOdds() {
+  if (!apiKey) {
+    document.getElementById("status").innerText = "Paste your API key first.";
+    return;
+  }
+
+  document.getElementById("status").innerText = "Checking UK horse odds...";
+
+  try {
+    const url =
+      "https://api.the-odds-api.com/v4/sports/upcoming/odds/" +
+      "?apiKey=" + apiKey +
+      "&regions=uk" +
+      "&markets=h2h" +
+      "&oddsFormat=decimal";
+
+    const res = await fetch(url);
+    const data = await res.json();
+
+    if (!Array.isArray(data)) {
+      document.getElementById("status").innerText =
+        "API error: " + JSON.stringify(data);
+      return;
+    }
+
+    let backed = [];
+
+    data.forEach(event => {
+      if (!isHorseRacing(event)) return;
+
+      event.bookmakers?.forEach(bookmaker => {
+        bookmaker.markets?.forEach(market => {
+          market.outcomes?.forEach(outcome => {
+            const horse = outcome.name;
+            const newPrice = Number(outcome.price);
+            const key = horse + "_" + bookmaker.key;
+
+            const oldPrice = oldPrices[key];
+            oldPrices[key] = newPrice;
+
+            if (!oldPrice) return;
+
+            const move = ((oldPrice - newPrice) / oldPrice) * 100;
+
+            if (move >= 15) {
+              backed.push({
+                horse,
+                bookmaker: bookmaker.title,
+                oldPrice,
+                newPrice,
+                move: move.toFixed(2),
+                event: event.home_team || event.away_team || event.id || "Horse race"
+              });
+            }
+          });
+        });
+      });
+    });
+
+    localStorage.setItem("oldPrices", JSON.stringify(oldPrices));
+
+    document.getElementById("status").innerText =
+      "Updated: " + new Date().toLocaleTimeString() +
+      " | Heavily backed found: " + backed.length;
+
+    document.getElementById("list").innerHTML =
+      backed.length
+      ? backed.map(h => `
+          <div class="card">
+            <h2>${h.horse}</h2>
+            <p><b>Bookmaker:</b> ${h.bookmaker}</p>
+            <p><b>Old price:</b> ${h.oldPrice}</p>
+            <p><b>Now:</b> ${h.newPrice}</p>
+            <p class="hot">HEAVILY BACKED 🔥 ${h.move}%</p>
+            <p class="small">${h.event}</p>
+          </div>
+        `).join("")
+      : "<p>No heavily backed horses right now.</p>";
+
+  } catch (err) {
+    document.getElementById("status").innerText =
+      "Could not load odds: " + err.message;
+  }
+}
+
+loadOdds();
+setInterval(loadOdds, 60000);
+</script>
+
+</body>
+</html>
